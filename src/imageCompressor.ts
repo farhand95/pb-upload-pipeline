@@ -14,6 +14,7 @@ import {
 	type PurposeProfile
 } from './uploadConfig';
 import { validateImageMagicBytes } from './imageValidator';
+import { compressPdfPipeline, type CompressionStatus } from './pdfCompressor';
 
 export interface CompressPipelineOptions {
 	tier?: CompressionTier;
@@ -25,6 +26,9 @@ export interface CompressPipelineOptions {
 	customQuality?: number;
 	customCeilingBytes?: number;
 	signal?: AbortSignal;
+	onStatus?: (status: CompressionStatus, progress?: number) => void;
+	timeoutMs?: number;
+	strict?: boolean;
 }
 
 export interface CompressedArtifact {
@@ -71,6 +75,10 @@ export async function compressImagePipeline(
 	rawFile: File,
 	options: CompressPipelineOptions = {}
 ): Promise<CompressionPipelineResult> {
+	if (rawFile.type === 'application/pdf' || rawFile.name.toLowerCase().endsWith('.pdf')) {
+		return compressPdfPipeline(rawFile, options);
+	}
+
 	const startTime = performance.now();
 
 	// 1. Resolve Purpose & Tier (Default: Tier 3 Medium)

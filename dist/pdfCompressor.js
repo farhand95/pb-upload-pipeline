@@ -1,0 +1,93 @@
+import { PDF_DEFAULT_TIMEOUT_MS, PDF_MAX_SIZE_BYTES, PURPOSE_PROFILES } from './uploadConfig';
+export class PdfValidationError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'PdfValidationError';
+    }
+}
+function formatBytes(bytes) {
+    if (bytes === 0)
+        return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
+function buildResult(file, originalSize, purposeUsed, tierUsed, startTime, warning) {
+    const savedBytes = Math.max(0, originalSize - file.size);
+    const savedPercentage = originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
+    return {
+        primary: {
+            file,
+            blob: file,
+            size: file.size,
+            width: 0,
+            height: 0,
+            previewUrl: '',
+            mimeType: 'application/pdf',
+            ceilingMet: true,
+            warning
+        },
+        tierUsed,
+        purposeUsed,
+        originalSize,
+        totalSavedBytes: savedBytes,
+        savedPercentage,
+        ceilingMet: true,
+        warning,
+        durationMs: Math.round(performance.now() - startTime)
+    };
+}
+export async function compressPdfPipeline(rawFile, options = {}) {
+    const startTime = performance.now();
+    const purpose = options.purpose || 'general';
+    const profile = PURPOSE_PROFILES[purpose] || PURPOSE_PROFILES.general;
+    const tier = options.tier || profile.defaultTier || 'medium';
+    const timeoutMs = options.timeoutMs ?? PDF_DEFAULT_TIMEOUT_MS;
+    options.onStatus?.('validating', 0);
+    if (rawFile.size === 0) {
+        throw new PdfValidationError('Berkas PDF kosong (0 byte). Harap pilih berkas PDF yang valid.');
+    }
+    if (rawFile.size > PDF_MAX_SIZE_BYTES) {
+        throw new PdfValidationError(`Ukuran PDF (${formatBytes(rawFile.size)}) melebihi batas maksimal (${formatBytes(PDF_MAX_SIZE_BYTES)}).`);
+    }
+    try {
+        options.onStatus?.('loading-engine', 5);
+        const { compress } = await import('@quicktoolsone/pdf-compress');
+        options.onStatus?.('compressing', 10);
+        const inputBuffer = await rawFile.arrayBuffer();
+        const compressionPromise = compress(inputBuffer, {
+            preset: 'max',
+            onProgress: (event) => {
+                options.onStatus?.('compressing', event.progress);
+            }
+        });
+        const timeoutPromise = new Promise((_, reject) => {
+            setTimeout(() => {
+                reject(new Error(`PDF compression timed out after ${timeoutMs}ms`));
+            }, timeoutMs);
+        });
+        const result = await Promise.race([compressionPromise, timeoutPromise]);
+        const compressedBytes = result.pdf;
+        if (compressedBytes.byteLength >= rawFile.size) {
+            options.onStatus?.('done', 100);
+            return buildResult(rawFile, rawFile.size, purpose, tier, startTime, 'Compressed PDF was not smaller than original; keeping original file.');
+        }
+        const compressedFile = new File([compressedBytes], rawFile.name, {
+            type: 'application/pdf',
+            lastModified: Date.now()
+        });
+        options.onStatus?.('done', 100);
+        return buildResult(compressedFile, rawFile.size, purpose, tier, startTime, result.warning);
+    }
+    catch (err) {
+        const message = err instanceof Error ? err.message : 'PDF compression failed';
+        if (options.strict) {
+            throw err instanceof Error ? err : new Error(message);
+        }
+        console.warn('[pb-upload-pipeline] PDF compression fallback to original:', message);
+        options.onStatus?.('done', 100);
+        return buildResult(rawFile, rawFile.size, purpose, tier, startTime, message);
+    }
+}
+//# sourceMappingURL=pdfCompressor.js.map

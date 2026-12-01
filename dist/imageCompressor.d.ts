@@ -4,6 +4,7 @@
  * Dual Thumbnail Generation, Quality Floor Safeguards, and Decompression-Bomb Protection.
  */
 import { type CompressionTier, type UploadPurpose } from './uploadConfig';
+import { type CompressionStatus } from './pdfCompressor';
 export interface CompressPipelineOptions {
     tier?: CompressionTier;
     purpose?: UploadPurpose;
@@ -14,6 +15,9 @@ export interface CompressPipelineOptions {
     customQuality?: number;
     customCeilingBytes?: number;
     signal?: AbortSignal;
+    onStatus?: (status: CompressionStatus, progress?: number) => void;
+    timeoutMs?: number;
+    strict?: boolean;
 }
 export interface CompressedArtifact {
     file: File;

@@ -4,6 +4,8 @@
  * preflight limits, decompression-bomb guards, and abuse limits.
  */
 export type CompressionTier = 'minimal' | 'light' | 'medium' | 'strong' | 'maximum' | 'original';
+export declare const PDF_MAX_SIZE_BYTES: number;
+export declare const PDF_DEFAULT_TIMEOUT_MS = 60000;
 export type UploadPurpose = 'chat_image' | 'product_photo' | 'community_post' | 'payment_proof' | 'avatar' | 'product_review' | 'general';
 export interface TierSettings {
     name: string;

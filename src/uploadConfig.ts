@@ -6,6 +6,9 @@
 
 export type CompressionTier = 'minimal' | 'light' | 'medium' | 'strong' | 'maximum' | 'original';
 
+export const PDF_MAX_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB hard cap
+export const PDF_DEFAULT_TIMEOUT_MS = 60_000; // 60s default timeout
+
 export type UploadPurpose = 'chat_image' | 'product_photo' | 'community_post' | 'payment_proof' | 'avatar' | 'product_review' | 'general';
 
 export interface TierSettings {

@@ -5,6 +5,7 @@
  */
 import { COMPRESSION_TIERS, PURPOSE_PROFILES, SECURITY_INVARIANTS } from './uploadConfig';
 import { validateImageMagicBytes } from './imageValidator';
+import { compressPdfPipeline } from './pdfCompressor';
 export function formatFileSize(bytes) {
     if (bytes === 0)
         return '0 B';
@@ -19,6 +20,9 @@ export function formatFileSize(bytes) {
  * and enforces quality floors without direct upload bypass.
  */
 export async function compressImagePipeline(rawFile, options = {}) {
+    if (rawFile.type === 'application/pdf' || rawFile.name.toLowerCase().endsWith('.pdf')) {
+        return compressPdfPipeline(rawFile, options);
+    }
     const startTime = performance.now();
     // 1. Resolve Purpose & Tier (Default: Tier 3 Medium)
     const purpose = options.purpose || 'general';

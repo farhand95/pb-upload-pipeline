@@ -1,6 +1,6 @@
 {
   "name": "@pb/upload-pipeline",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Unified dual-storage image compression and upload pipeline for PB Furniture & Kalindra OS",
   "type": "module",
   "main": "dist/index.js",
@@ -30,5 +30,8 @@
   ],
   "devDependencies": {
     "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "@quicktoolsone/pdf-compress": "^2.0.0"
   }
 }

@@ -51,3 +51,32 @@ console.log(result.url, result.thumbnailUrl);
 ## License
 
 Private / Kalindra OS
+
+## Client-Side PDF Compression (`v1.1.0+`)
+
+`compressImagePipeline` automatically routes `application/pdf` (and `.pdf` files) to `compressPdfPipeline` while keeping `image/*` flows untouched.
+
+```ts
+import { compressImagePipeline, PdfValidationError } from '@pb/upload-pipeline';
+
+try {
+  const result = await compressImagePipeline(pdfFile, {
+    timeoutMs: 60_000,
+    strict: false,
+    onStatus: (status, progress) => {
+      console.log(status, progress); // 'validating' -> 'loading-engine' -> 'compressing' -> 'done'
+    }
+  });
+  // result.primary.file is a File ('application/pdf')
+} catch (err) {
+  if (err instanceof PdfValidationError) {
+    // File exceeds 25 MB or is 0 bytes
+  }
+}
+```
+
+### Notes
+- **25 MB Hard Cap:** PDFs larger than `25 MB` throw `PdfValidationError` before loading the PDF engine.
+- **Strict Lazy-Loading:** `@quicktoolsone/pdf-compress` is dynamically imported only when a PDF is processed. Image-only flows incur zero PDF bundle/network overhead.
+- **Text Rasterization (`max` preset):** PDF compression always uses `preset: 'max'`, which rasterizes pages for maximum size reduction—text in compressed PDFs is non-selectable.
+- **Vite / Cloudflare Pages (`pdf.worker.mjs`):** Consuming apps can either place `pdf.worker.min.mjs` in `public/pdf.js/pdf.worker.min.mjs` or rely on the library's automatic CDN fallback.

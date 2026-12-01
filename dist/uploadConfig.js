@@ -3,6 +3,8 @@
  * Production configuration for multi-tier image compression, purpose profiles,
  * preflight limits, decompression-bomb guards, and abuse limits.
  */
+export const PDF_MAX_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB hard cap
+export const PDF_DEFAULT_TIMEOUT_MS = 60_000; // 60s default timeout
 /**
  * 5 Clearly Named Tiers (with Tier 3 Medium as default fallback):
  * - Tier 1 Minimal: 1440 px longest-edge
