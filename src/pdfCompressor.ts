@@ -79,6 +79,18 @@ export async function compressPdfPipeline(
 		);
 	}
 
+	const headerBytes = new Uint8Array(await rawFile.slice(0, 5).arrayBuffer());
+	const isPdfMagic =
+		headerBytes.length === 5 &&
+		headerBytes[0] === 0x25 && // %
+		headerBytes[1] === 0x50 && // P
+		headerBytes[2] === 0x44 && // D
+		headerBytes[3] === 0x46 && // F
+		headerBytes[4] === 0x2d; // -
+	if (!isPdfMagic) {
+		throw new PdfValidationError('Format berkas PDF tidak valid (header %PDF- tidak ditemukan).');
+	}
+
 	try {
 		options.onStatus?.('loading-engine', 5);
 		const { compress } = await import('@quicktoolsone/pdf-compress');
