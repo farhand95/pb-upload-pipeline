@@ -19,6 +19,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "test": "node --import ./tests/ts-resolve-hook.mjs --test tests/*.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "keywords": [
