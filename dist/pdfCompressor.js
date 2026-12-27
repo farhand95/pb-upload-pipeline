@@ -38,12 +38,26 @@ function buildResult(file, originalSize, purposeUsed, tierUsed, startTime, warni
         durationMs: Math.round(performance.now() - startTime)
     };
 }
+function createAbortError(signal) {
+    if (signal.reason instanceof Error)
+        return signal.reason;
+    const err = new Error('PDF compression aborted.');
+    err.name = 'AbortError';
+    return err;
+}
+function isAbortError(err) {
+    return err instanceof Error && err.name === 'AbortError';
+}
 export async function compressPdfPipeline(rawFile, options = {}) {
     const startTime = performance.now();
     const purpose = options.purpose || 'general';
     const profile = PURPOSE_PROFILES[purpose] || PURPOSE_PROFILES.general;
     const tier = options.tier || profile.defaultTier || 'medium';
     const timeoutMs = options.timeoutMs ?? PDF_DEFAULT_TIMEOUT_MS;
+    const signal = options.signal;
+    if (signal?.aborted) {
+        throw createAbortError(signal);
+    }
     options.onStatus?.('validating', 0);
     if (rawFile.size === 0) {
         throw new PdfValidationError('Berkas PDF kosong (0 byte). Harap pilih berkas PDF yang valid.');
@@ -62,22 +76,58 @@ export async function compressPdfPipeline(rawFile, options = {}) {
         throw new PdfValidationError('Format berkas PDF tidak valid (header %PDF- tidak ditemukan).');
     }
     try {
+        if (signal?.aborted) {
+            throw createAbortError(signal);
+        }
         options.onStatus?.('loading-engine', 5);
         const { compress } = await import('@quicktoolsone/pdf-compress');
+        if (signal?.aborted) {
+            throw createAbortError(signal);
+        }
         options.onStatus?.('compressing', 10);
         const inputBuffer = await rawFile.arrayBuffer();
+        if (signal?.aborted) {
+            throw createAbortError(signal);
+        }
         const compressionPromise = compress(inputBuffer, {
             preset: 'max',
             onProgress: (event) => {
                 options.onStatus?.('compressing', event.progress);
             }
         });
-        const timeoutPromise = new Promise((_, reject) => {
-            setTimeout(() => {
+        let timeoutId;
+        let onAbort;
+        const racers = [compressionPromise];
+        racers.push(new Promise((_, reject) => {
+            timeoutId = setTimeout(() => {
                 reject(new Error(`PDF compression timed out after ${timeoutMs}ms`));
             }, timeoutMs);
-        });
-        const result = await Promise.race([compressionPromise, timeoutPromise]);
+        }));
+        if (signal) {
+            racers.push(new Promise((_, reject) => {
+                if (signal.aborted) {
+                    reject(createAbortError(signal));
+                    return;
+                }
+                onAbort = () => reject(createAbortError(signal));
+                signal.addEventListener('abort', onAbort, { once: true });
+            }));
+        }
+        let result;
+        try {
+            result = await Promise.race(racers);
+        }
+        finally {
+            if (timeoutId !== undefined) {
+                clearTimeout(timeoutId);
+            }
+            if (signal && onAbort) {
+                signal.removeEventListener('abort', onAbort);
+            }
+        }
+        if (signal?.aborted) {
+            throw createAbortError(signal);
+        }
         const compressedBytes = result.pdf;
         if (compressedBytes.byteLength >= rawFile.size) {
             options.onStatus?.('done', 100);
@@ -92,7 +142,7 @@ export async function compressPdfPipeline(rawFile, options = {}) {
     }
     catch (err) {
         const message = err instanceof Error ? err.message : 'PDF compression failed';
-        if (options.strict) {
+        if (options.strict || isAbortError(err) || signal?.aborted) {
             throw err instanceof Error ? err : new Error(message);
         }
         console.warn('[pb-upload-pipeline] PDF compression fallback to original:', message);
