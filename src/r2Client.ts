@@ -20,6 +20,31 @@ export interface R2UploadResult {
 	etag?: string;
 }
 
+export interface R2UploadOptions {
+	signal?: AbortSignal;
+}
+
+function encodeRfc3986Segment(segment: string): string {
+	return encodeURIComponent(segment).replace(
+		/[!'()*]/g,
+		(ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase()
+	);
+}
+
+export function encodeCanonicalUriPath(path: string): string {
+	return path
+		.split('/')
+		.map((segment) => encodeRfc3986Segment(segment))
+		.join('/');
+}
+
+function createAbortError(signal: AbortSignal): Error {
+	if (signal.reason instanceof Error) return signal.reason;
+	const err = new Error(typeof signal.reason === 'string' ? signal.reason : 'The operation was aborted.');
+	err.name = 'AbortError';
+	return err;
+}
+
 // Convert ArrayBuffer to hex string
 function toHex(buffer: ArrayBuffer): string {
 	const bytes = new Uint8Array(buffer);
@@ -65,10 +90,16 @@ export async function uploadToR2(
 	storagePath: string,
 	body: Blob | Uint8Array,
 	mimeType: string,
-	config: R2ClientConfig
+	config: R2ClientConfig,
+	options?: R2UploadOptions
 ): Promise<R2UploadResult> {
 	if (!config || !config.accessKeyId || !config.secretAccessKey) {
 		throw new Error('Cloudflare R2 credentials (accessKeyId, secretAccessKey) are not configured.');
+	}
+
+	const signal = options?.signal;
+	if (signal?.aborted) {
+		throw createAbortError(signal);
 	}
 
 	const cleanPath = storagePath.startsWith('/') ? storagePath.slice(1) : storagePath;
@@ -79,7 +110,7 @@ export async function uploadToR2(
 	const region = 'auto';
 	const service = 's3';
 	const host = `${config.accountId}.r2.cloudflarestorage.com`;
-	const canonicalUri = `/${config.bucket}/${cleanPath}`;
+	const canonicalUri = `/${encodeRfc3986Segment(config.bucket)}/${encodeCanonicalUriPath(cleanPath)}`;
 
 	// Read payload bytes to calculate payload SHA-256
 	const payloadBytes = body instanceof Uint8Array ? body : new Uint8Array(await body.arrayBuffer());
@@ -133,7 +164,8 @@ export async function uploadToR2(
 			'x-amz-date': amzDate,
 			'Authorization': authorizationHeader
 		},
-		body: payloadBytes as unknown as BodyInit
+		body: payloadBytes as unknown as BodyInit,
+		signal
 	});
 
 	if (!response.ok) {

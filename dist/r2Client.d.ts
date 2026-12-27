@@ -17,8 +17,12 @@ export interface R2UploadResult {
     storagePath: string;
     etag?: string;
 }
+export interface R2UploadOptions {
+    signal?: AbortSignal;
+}
+export declare function encodeCanonicalUriPath(path: string): string;
 /**
  * Uploads a file/blob to Cloudflare R2 bucket with AWS SigV4 authorization.
  */
-export declare function uploadToR2(storagePath: string, body: Blob | Uint8Array, mimeType: string, config: R2ClientConfig): Promise<R2UploadResult>;
+export declare function uploadToR2(storagePath: string, body: Blob | Uint8Array, mimeType: string, config: R2ClientConfig, options?: R2UploadOptions): Promise<R2UploadResult>;
 //# sourceMappingURL=r2Client.d.ts.map

@@ -3,6 +3,22 @@
  * Pure standard Web Crypto implementation: zero external npm dependencies.
  * Runs seamlessly in browser, PWA, Service Worker, Cloudflare Pages, and Node.js.
  */
+function encodeRfc3986Segment(segment) {
+    return encodeURIComponent(segment).replace(/[!'()*]/g, (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+}
+export function encodeCanonicalUriPath(path) {
+    return path
+        .split('/')
+        .map((segment) => encodeRfc3986Segment(segment))
+        .join('/');
+}
+function createAbortError(signal) {
+    if (signal.reason instanceof Error)
+        return signal.reason;
+    const err = new Error(typeof signal.reason === 'string' ? signal.reason : 'The operation was aborted.');
+    err.name = 'AbortError';
+    return err;
+}
 // Convert ArrayBuffer to hex string
 function toHex(buffer) {
     const bytes = new Uint8Array(buffer);
@@ -34,9 +50,13 @@ async function getSignatureKey(key, dateStamp, region, service) {
 /**
  * Uploads a file/blob to Cloudflare R2 bucket with AWS SigV4 authorization.
  */
-export async function uploadToR2(storagePath, body, mimeType, config) {
+export async function uploadToR2(storagePath, body, mimeType, config, options) {
     if (!config || !config.accessKeyId || !config.secretAccessKey) {
         throw new Error('Cloudflare R2 credentials (accessKeyId, secretAccessKey) are not configured.');
+    }
+    const signal = options?.signal;
+    if (signal?.aborted) {
+        throw createAbortError(signal);
     }
     const cleanPath = storagePath.startsWith('/') ? storagePath.slice(1) : storagePath;
     const now = new Date();
@@ -45,7 +65,7 @@ export async function uploadToR2(storagePath, body, mimeType, config) {
     const region = 'auto';
     const service = 's3';
     const host = `${config.accountId}.r2.cloudflarestorage.com`;
-    const canonicalUri = `/${config.bucket}/${cleanPath}`;
+    const canonicalUri = `/${encodeRfc3986Segment(config.bucket)}/${encodeCanonicalUriPath(cleanPath)}`;
     // Read payload bytes to calculate payload SHA-256
     const payloadBytes = body instanceof Uint8Array ? body : new Uint8Array(await body.arrayBuffer());
     const payloadHash = await sha256(payloadBytes);
@@ -86,7 +106,8 @@ export async function uploadToR2(storagePath, body, mimeType, config) {
             'x-amz-date': amzDate,
             'Authorization': authorizationHeader
         },
-        body: payloadBytes
+        body: payloadBytes,
+        signal
     });
     if (!response.ok) {
         const errorText = await response.text();

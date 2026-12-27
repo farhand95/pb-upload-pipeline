@@ -306,7 +306,7 @@ export async function processAndUploadImage(
 			// Fallback to direct client R2 if direct credentials were provided (e.g. offline dev with keys)
 			if (!uploadSuccessful) {
 				if (env.r2?.accessKeyId && env.r2?.secretAccessKey) {
-					const r2Res = await uploadToR2(storagePath, primaryArtifact.blob, primaryArtifact.mimeType, env.r2);
+					const r2Res = await uploadToR2(storagePath, primaryArtifact.blob, primaryArtifact.mimeType, env.r2, { signal });
 					primaryUrl = r2Res.publicUrl;
 				} else {
 					throw new UploadPipelineError(
@@ -347,7 +347,8 @@ export async function processAndUploadImage(
 							thumbStoragePath,
 							compressionResult.thumbnail.blob,
 							compressionResult.thumbnail.mimeType,
-							env.r2
+							env.r2,
+							{ signal }
 						);
 						thumbnailUrl = r2ThumbRes.publicUrl;
 					} else {
