@@ -32,6 +32,16 @@ function checkRateLimit(purpose, profile) {
     validHistory.push(now);
     uploadTimestamps.set(purpose, validHistory);
 }
+function isAbortError(err, signal) {
+    if (signal?.aborted)
+        return true;
+    if (err instanceof UploadPipelineError && err.code === 'ABORTED')
+        return true;
+    return (typeof err === 'object' &&
+        err !== null &&
+        'name' in err &&
+        err.name === 'AbortError');
+}
 /**
  * Sanitizes errors to prevent exposing internal paths, credentials, or server internals.
  */
@@ -52,7 +62,9 @@ export async function processAndUploadImage(options, env) {
     const profile = PURPOSE_PROFILES[purpose] || PURPOSE_PROFILES.general;
     // Stage 1: Preflight Check
     onProgress?.(5, 'preflight');
-    checkRateLimit(purpose, profile);
+    if (signal?.aborted) {
+        throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+    }
     if (file.size > profile.rawInputLimitBytes) {
         throw new UploadPipelineError(`Ukuran file (${formatFileSize(file.size)}) melebihi batas yang diizinkan (${formatFileSize(profile.rawInputLimitBytes)}).`, 'PREFLIGHT_ERROR', false);
     }
@@ -60,6 +72,7 @@ export async function processAndUploadImage(options, env) {
     if (!SECURITY_INVARIANTS.ALLOWED_EXTENSIONS.includes(extLower)) {
         throw new UploadPipelineError(`Format ekstensi '${extLower}' tidak diizinkan. Hanya format JPG, PNG, WebP, dan AVIF yang diperbolehkan.`, 'PREFLIGHT_ERROR', false);
     }
+    checkRateLimit(purpose, profile);
     // Stage 2: Compression Engine
     onProgress?.(25, 'compressing');
     const compressionResult = options.precompressedResult
@@ -175,6 +188,9 @@ export async function processAndUploadImage(options, env) {
                 }
             }
             catch (fetchErr) {
+                if (isAbortError(fetchErr, signal)) {
+                    throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+                }
                 console.warn('[UploadPipeline] /api/upload gateway notice:', fetchErr);
             }
             // Fallback to direct client R2 if direct credentials were provided (e.g. offline dev with keys)
@@ -208,7 +224,11 @@ export async function processAndUploadImage(options, env) {
                         }
                     }
                 }
-                catch { }
+                catch (thumbErr) {
+                    if (isAbortError(thumbErr, signal)) {
+                        throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+                    }
+                }
                 if (!thumbUploaded) {
                     if (env.r2?.accessKeyId && env.r2?.secretAccessKey) {
                         const r2ThumbRes = await uploadToR2(thumbStoragePath, compressionResult.thumbnail.blob, compressionResult.thumbnail.mimeType, env.r2, { signal });
@@ -265,6 +285,9 @@ export async function processAndUploadImage(options, env) {
     catch (err) {
         if (err instanceof UploadPipelineError)
             throw err;
+        if (isAbortError(err, signal)) {
+            throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+        }
         throw new UploadPipelineError(sanitizeErrorMessage(err?.message || 'Terjadi kesalahan jaringan saat mengunggah foto.'), 'NETWORK_ERROR', true);
     }
 }

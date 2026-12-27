@@ -114,6 +114,17 @@ function checkRateLimit(purpose: UploadPurpose, profile: PurposeProfile): void {
 	uploadTimestamps.set(purpose, validHistory);
 }
 
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+	if (signal?.aborted) return true;
+	if (err instanceof UploadPipelineError && err.code === 'ABORTED') return true;
+	return (
+		typeof err === 'object' &&
+		err !== null &&
+		'name' in err &&
+		(err as { name?: unknown }).name === 'AbortError'
+	);
+}
+
 /**
  * Sanitizes errors to prevent exposing internal paths, credentials, or server internals.
  */
@@ -139,7 +150,10 @@ export async function processAndUploadImage(
 
 	// Stage 1: Preflight Check
 	onProgress?.(5, 'preflight');
-	checkRateLimit(purpose, profile);
+
+	if (signal?.aborted) {
+		throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+	}
 
 	if (file.size > profile.rawInputLimitBytes) {
 		throw new UploadPipelineError(
@@ -157,6 +171,8 @@ export async function processAndUploadImage(
 			false
 		);
 	}
+
+	checkRateLimit(purpose, profile);
 
 	// Stage 2: Compression Engine
 	onProgress?.(25, 'compressing');
@@ -300,6 +316,9 @@ export async function processAndUploadImage(
 					}
 				}
 			} catch (fetchErr) {
+				if (isAbortError(fetchErr, signal)) {
+					throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+				}
 				console.warn('[UploadPipeline] /api/upload gateway notice:', fetchErr);
 			}
 
@@ -339,7 +358,11 @@ export async function processAndUploadImage(
 							thumbUploaded = true;
 						}
 					}
-				} catch {}
+				} catch (thumbErr) {
+					if (isAbortError(thumbErr, signal)) {
+						throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+					}
+				}
 
 				if (!thumbUploaded) {
 					if (env.r2?.accessKeyId && env.r2?.secretAccessKey) {
@@ -402,6 +425,9 @@ export async function processAndUploadImage(
 		};
 	} catch (err: any) {
 		if (err instanceof UploadPipelineError) throw err;
+		if (isAbortError(err, signal)) {
+			throw new UploadPipelineError('Unggah dibatalkan oleh pengguna.', 'ABORTED', false);
+		}
 		throw new UploadPipelineError(
 			sanitizeErrorMessage(err?.message || 'Terjadi kesalahan jaringan saat mengunggah foto.'),
 			'NETWORK_ERROR',
