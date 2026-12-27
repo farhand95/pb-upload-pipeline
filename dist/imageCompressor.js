@@ -6,6 +6,17 @@
 import { COMPRESSION_TIERS, PURPOSE_PROFILES, SECURITY_INVARIANTS } from './uploadConfig';
 import { validateImageMagicBytes } from './imageValidator';
 import { compressPdfPipeline } from './pdfCompressor';
+function createAbortError(signal) {
+    if (signal?.reason instanceof Error) {
+        return signal.reason;
+    }
+    return new DOMException('Proses kompresi gambar dibatalkan pengguna.', 'AbortError');
+}
+function throwIfAborted(signal) {
+    if (signal?.aborted) {
+        throw createAbortError(signal);
+    }
+}
 export function formatFileSize(bytes) {
     if (bytes === 0)
         return '0 B';
@@ -43,21 +54,38 @@ export async function compressImagePipeline(rawFile, options = {}) {
         throw new Error(`Validasi keamanan gambar gagal: ${magicResult.reason}`);
     }
     // 4. Decode & Decompression-Bomb Guard
-    if (options.signal?.aborted) {
-        throw new DOMException('Proses kompresi gambar dibatalkan pengguna.', 'AbortError');
-    }
+    throwIfAborted(options.signal);
     const objectUrl = URL.createObjectURL(rawFile);
     const img = new Image();
     try {
         await new Promise((resolve, reject) => {
-            img.onload = () => resolve();
-            img.onerror = () => reject(new Error('Gagal mendecode data raster gambar. Berkas mungkin rusak.'));
+            const onAbort = () => {
+                img.onload = null;
+                img.onerror = null;
+                reject(createAbortError(options.signal));
+            };
+            if (options.signal) {
+                if (options.signal.aborted) {
+                    onAbort();
+                    return;
+                }
+                options.signal.addEventListener('abort', onAbort, { once: true });
+            }
+            img.onload = () => {
+                options.signal?.removeEventListener('abort', onAbort);
+                resolve();
+            };
+            img.onerror = () => {
+                options.signal?.removeEventListener('abort', onAbort);
+                reject(new Error('Gagal mendecode data raster gambar. Berkas mungkin rusak.'));
+            };
             img.src = objectUrl;
         });
     }
     finally {
         URL.revokeObjectURL(objectUrl);
     }
+    throwIfAborted(options.signal);
     const rawWidth = img.naturalWidth || img.width;
     const rawHeight = img.naturalHeight || img.height;
     const totalPixels = rawWidth * rawHeight;
@@ -96,7 +124,8 @@ export async function compressImagePipeline(rawFile, options = {}) {
             qualityFloor: tierSettings.qualityFloor,
             outputCeilingBytes: targetCeiling,
             format: tierSettings.preferredFormat,
-            fileName: rawFile.name || 'compressed_image'
+            fileName: rawFile.name || 'compressed_image',
+            signal: options.signal
         });
     }
     // 7. Thumbnail Generation (generated separately with dedicated thumbnail dimensions)
@@ -104,17 +133,25 @@ export async function compressImagePipeline(rawFile, options = {}) {
     const shouldGenThumb = options.generateThumbnail ??
         (purpose === 'chat_image' || purpose === 'payment_proof' || purpose === 'avatar');
     if (shouldGenThumb) {
-        const thumbMaxDim = Math.max(profile.thumbnailWidth, profile.thumbnailHeight);
-        thumbnailArtifact = await renderCanvasArtifact(img, {
-            maxDimension: thumbMaxDim,
-            maxWidth: profile.thumbnailWidth,
-            maxHeight: profile.thumbnailHeight,
-            initialQuality: profile.thumbnailQuality,
-            qualityFloor: 0.35,
-            outputCeilingBytes: profile.thumbnailCeilingBytes,
-            format: 'image/webp',
-            fileName: `thumb_${rawFile.name || 'image'}`
-        });
+        try {
+            throwIfAborted(options.signal);
+            const thumbMaxDim = Math.max(profile.thumbnailWidth, profile.thumbnailHeight);
+            thumbnailArtifact = await renderCanvasArtifact(img, {
+                maxDimension: thumbMaxDim,
+                maxWidth: profile.thumbnailWidth,
+                maxHeight: profile.thumbnailHeight,
+                initialQuality: profile.thumbnailQuality,
+                qualityFloor: 0.35,
+                outputCeilingBytes: profile.thumbnailCeilingBytes,
+                format: 'image/webp',
+                fileName: `thumb_${rawFile.name || 'image'}`,
+                signal: options.signal
+            });
+        }
+        catch (err) {
+            URL.revokeObjectURL(primaryArtifact.previewUrl);
+            throw err;
+        }
     }
     const totalSavedBytes = Math.max(0, rawFile.size - primaryArtifact.size);
     const savedPercentage = Math.round((totalSavedBytes / (rawFile.size || 1)) * 100);
@@ -139,6 +176,7 @@ export async function compressImagePipeline(rawFile, options = {}) {
  * Guarantees aspect ratio preservation with zero upscaling.
  */
 async function renderCanvasArtifact(img, opts) {
+    throwIfAborted(opts.signal);
     let { width, height } = img;
     const longestEdge = Math.max(width, height);
     const targetMaxDim = opts.maxDimension || Math.max(opts.maxWidth, opts.maxHeight);
@@ -165,7 +203,9 @@ async function renderCanvasArtifact(img, opts) {
     const stepDown = 0.06;
     let ceilingMet = false;
     while (currentQuality >= opts.qualityFloor) {
+        throwIfAborted(opts.signal);
         const blob = await exportBlobWithFallback(canvas, opts.format, currentQuality);
+        throwIfAborted(opts.signal);
         bestBlob = blob;
         if (blob.size <= opts.outputCeilingBytes) {
             ceilingMet = true;
@@ -180,6 +220,7 @@ async function renderCanvasArtifact(img, opts) {
     if (!bestBlob) {
         throw new Error('Gagal mengekspor berkas gambar terkompresi.');
     }
+    throwIfAborted(opts.signal);
     let warning;
     if (!ceilingMet) {
         warning = `Berkas gambar (${formatFileSize(bestBlob.size)}) belum dapat memenuhi target batas (${formatFileSize(opts.outputCeilingBytes)}) pada batas kualitas minimum (${Math.round(opts.qualityFloor * 100)}%). Kualitas visual dipertahankan untuk mencegah kerusakan gambar.`;
